@@ -1,0 +1,91 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-memory-adapter-'));
+const home = path.join(tmp, 'mem');
+
+function runAdapter(script, payload) {
+  return execFileSync('node', [path.join(root, 'scripts', 'adapters', script)], {
+    input: JSON.stringify(payload),
+    env: { ...process.env, AGENT_MEMORY_HOME: home },
+    encoding: 'utf8',
+  });
+}
+const files = () => fs.readdirSync(path.join(home, 'windows'));
+const read = (f) => fs.readFileSync(path.join(home, 'windows', f), 'utf8');
+
+const results = [];
+const check = (name, cond, detail = '') => {
+  results.push(!!cond);
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${name}${cond ? '' : `  ${detail}`}`);
+};
+
+// ---- Gemini CLI：AfterAgent 直接给 prompt / prompt_response ----
+const gemini = {
+  hook_event_name: 'AfterAgent',
+  session_id: 'gem-001',
+  cwd: '/tmp/demo',
+  timestamp: new Date().toISOString(),
+  prompt: '以后写 Python 都用类型注解，别再省略',
+  prompt_response: '明白，后续统一加类型注解。',
+  stop_hook_active: false,
+};
+const out1 = runAdapter('turn-end.mjs', gemini);
+check('Gemini：无输出污染 stdout', out1.trim() === '{"continue":true}', out1);
+check('Gemini：生成窗口文件', files().length === 1, JSON.stringify(files()));
+let body = read(files()[0]);
+check('Gemini：写入 prompt', body.includes('类型注解'), '');
+check('Gemini：写入 response', body.includes('后续统一加类型注解'), '');
+check('Gemini：标题取自首句', files()[0].startsWith('以后写 Python 都用类型注解'), files()[0]);
+check('Gemini：抽出候选', body.includes('C-0001'), '');
+
+runAdapter('turn-end.mjs', gemini);
+body = read(files()[0]);
+check('Gemini：重复事件幂等', (body.match(/^### /gm) || []).length === 2, `${(body.match(/^### /gm) || []).length}`);
+
+// ---- Cursor：三段式缓冲 ----
+const cid = 'cur-777';
+runAdapter('turn-end.mjs', { hook_event_name: 'beforeSubmitPrompt', conversation_id: cid, prompt: '我不喜欢圆角太大的卡片，统一 8px' });
+runAdapter('turn-end.mjs', { hook_event_name: 'afterAgentResponse', conversation_id: cid, text: '记下了，卡片圆角统一 8px。' });
+runAdapter('turn-end.mjs', { hook_event_name: 'stop', conversation_id: cid, status: 'completed', loop_count: 0 });
+const curFile = files().find((f) => f.includes('cur-777'));
+check('Cursor：生成窗口文件', !!curFile, JSON.stringify(files()));
+body = curFile ? read(curFile) : '';
+check('Cursor：合并 prompt 与 response', body.includes('8px') && body.includes('统一 8px。'), '');
+check('Cursor：缓冲已清理', !fs.existsSync(path.join(home, 'state', 'buffers', `${cid}.json`)), '');
+
+// ---- Claude Code：Stop + transcript ----
+const tp = path.join(tmp, 'claude.jsonl');
+fs.writeFileSync(
+  tp,
+  [
+    { type: 'message', id: 'x1', role: 'user', timestamp: Date.now(), content: [{ type: 'input_text', text: '我在海口，时间按东八区算' }] },
+    { type: 'message', id: 'x2', role: 'assistant', timestamp: Date.now(), content: [{ type: 'text', text: '好的。' }] },
+  ]
+    .map((r) => JSON.stringify(r))
+    .join('\n'),
+  'utf8'
+);
+runAdapter('turn-end.mjs', { hook_event_name: 'Stop', session_id: 'cc-999', transcript_path: tp, stop_hook_active: false });
+check('Claude：生成窗口文件', files().some((f) => f.includes('cc-999')), JSON.stringify(files()));
+
+// ---- 召回：按宿主输出不同字段 ----
+fs.writeFileSync(
+  path.join(home, 'MEMORY.md'),
+  '# 用户长期记忆（整合版）\n\n## 偏好\n\n- 2026-11-30 · 卡片圆角统一 8px — 来源 cur-777\n',
+  'utf8'
+);
+const cc = JSON.parse(runAdapter('session-start.mjs', { hook_event_name: 'SessionStart', session_id: 'cc-999' }) || '{}');
+check('Claude：注入 hookSpecificOutput', !!cc.hookSpecificOutput?.additionalContext?.includes('8px'), JSON.stringify(cc).slice(0, 120));
+
+const cu = JSON.parse(runAdapter('session-start.mjs', { hook_event_name: 'sessionStart', conversation_id: 'cur-1' }) || '{}');
+check('Cursor：注入 additional_context', String(cu.additional_context || '').includes('8px'), JSON.stringify(cu).slice(0, 120));
+
+const failed = results.filter((r) => !r).length;
+console.log(`\n${results.length - failed}/${results.length} 通过`);
+fs.rmSync(tmp, { recursive: true, force: true });
+process.exit(failed ? 1 : 0);

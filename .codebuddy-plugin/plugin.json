@@ -1,0 +1,13 @@
+{
+  "name": "agent-memory",
+  "version": "0.3.0",
+  "description": "跨 Agent 的本地记忆层：按会话落 Markdown，经用户确认后整合为全局长期记忆。原生接入 WorkBuddy / DeepSeek Harness，其余宿主走 hooks 或 MCP",
+  "author": {
+    "name": "胡俊杰"
+  },
+  "category": "效率工具",
+  "keywords": ["memory", "markdown", "hooks", "mcp", "cordis", "deepseek-harness", "本地存储"],
+  "hooks": "./hooks/hooks.json",
+  "skills": ["./skills"],
+  "defaultEnabled": true
+}

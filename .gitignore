@@ -1,0 +1,7 @@
+node_modules/
+.workbuddy/
+*.bak-*
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
