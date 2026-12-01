@@ -28,6 +28,36 @@ if (fs.existsSync(FILES.heartbeat)) {
   bad('没有心跳文件：Hook 从未被触发（配置未生效或未重启客户端）');
 }
 
+// 执行流水：heartbeat 只保留最后一次，历史看这里
+const hooksLog = path.join(DIRS.logs, 'hooks.log');
+if (fs.existsSync(hooksLog)) {
+  const rows = fs
+    .readFileSync(hooksLog, 'utf8')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .slice(-6)
+    .map((l) => {
+      try {
+        return JSON.parse(l);
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+  if (rows.length) {
+    const stops = rows.filter((r) => r.hook === 'Stop' && r.ok === true).length;
+    ok(`Hook 流水 ${rows.length} 条（其中 Stop 成功 ${stops} 条）`);
+    for (const r of rows.slice(-3)) {
+      const t = String(r.at || '').slice(11, 19);
+      const detail = r.hook === 'Stop' ? `新增 ${r.newTurns ?? 0} 轮${r.discovered ? ' · 自动发现会话' : ''}` : `收到字段 ${(r.received || []).join(',') || '无'}`;
+      lines.push(`       ${t} ${r.hook || '?'} ${r.ok === false ? `失败(${r.reason || ''})` : '成功'} · ${detail}`);
+    }
+  }
+} else {
+  warn('尚无执行流水（hooks.log 会在第一次触发后生成）');
+}
+
 const state = loadState();
 const cands = Object.values(state.candidates);
 const byHost = {};

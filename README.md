@@ -104,6 +104,15 @@ node scripts/doctor.mjs
 
 看到「最近一次 Hook：… · 5s 前 · 成功」才算真的生效。钩子失败是静默放行的，没有心跳就是没生效。
 
+`doctor` 还会打印最近几条 Hook 流水（`~/.workbuddy/memory-agent/logs/hooks.log`），心跳只保留最后一次，排查历史要看这里。
+
+### Windows / WorkBuddy 上实测到的两个坑
+
+1. **WorkBuddy 不通过 stdin 传 hook 参数**，它把会话标识放在环境变量里（`CLAUDE_SESSION_ID`、`CODEBUDDY_SESSION_ID`，另有 `CLAUDE_PROJECT_DIR`）。只读 stdin 的适配器会拿到空 payload，表现为「Hook 明明执行了，窗口文件却一直不更新」。
+2. 因此 `turn-end.mjs` 的取数顺序是：**stdin 的 `transcript_path` → 环境变量会话 ID 定位 `~/.workbuddy/projects/*/<sid>.jsonl` → 扫描最近 30 分钟写入的记录**。三级兜底，任何一级成功都能落盘；`AGENT_MEMORY_PROJECTS` 可覆盖会话记录根目录。
+
+原始输入会留一份在 `logs/raw/`（只留最近 20 份），宿主改协议时可据此快速适配。
+
 ## 五、MCP 工具
 
 | 工具 | 作用 | 会不会写全局记忆 |

@@ -110,6 +110,41 @@ check('WorkBuddy：摘要里的旧发言不抽成候选', !/C-\d{4}` `\[要求\]
 check('WorkBuddy：保留真实新一轮发言', wbbody.includes('继续做地图视图'), '');
 void before;
 
+// ---- WorkBuddy 实况：宿主不传 stdin，会话标识只在环境变量里 ----
+const projRoot = path.join(tmp, 'projects');
+const projDir = path.join(projRoot, 'c-demo-project');
+fs.mkdirSync(projDir, { recursive: true });
+const envSid = 'wb-env-999';
+fs.writeFileSync(
+  path.join(projDir, `${envSid}.jsonl`),
+  [
+    { type: 'message', id: 'e1', role: 'user', timestamp: Date.now(), content: [{ type: 'input_text', text: '地图视图先按城市聚合' }] },
+    { type: 'message', id: 'e2', role: 'assistant', timestamp: Date.now(), content: [{ type: 'text', text: '好。' }] },
+  ]
+    .map((r) => JSON.stringify(r))
+    .join('\n'),
+  'utf8'
+);
+execFileSync('node', [path.join(root, 'scripts', 'adapters', 'turn-end.mjs')], {
+  input: '', // 空 stdin：WorkBuddy 的真实行为
+  env: { ...process.env, AGENT_MEMORY_HOME: home, AGENT_MEMORY_PROJECTS: projRoot, CLAUDE_SESSION_ID: envSid },
+  encoding: 'utf8',
+});
+const envFile = files().find((f) => f.includes(envSid.slice(0, 8)));
+check('空 stdin：按环境变量会话 ID 定位并落盘', !!envFile, JSON.stringify(files()));
+check('空 stdin：内容来自对应会话', !!envFile && read(envFile).includes('按城市聚合'), '');
+const hookLogFile = path.join(home, 'logs', 'hooks.log');
+check('每次执行留追加日志', fs.existsSync(hookLogFile) && fs.readFileSync(hookLogFile, 'utf8').includes(envSid), '');
+
+// 幂等：同一会话再触发不重复写
+execFileSync('node', [path.join(root, 'scripts', 'adapters', 'turn-end.mjs')], {
+  input: '',
+  env: { ...process.env, AGENT_MEMORY_HOME: home, AGENT_MEMORY_PROJECTS: projRoot, CLAUDE_SESSION_ID: envSid },
+  encoding: 'utf8',
+});
+const hb = JSON.parse(fs.readFileSync(path.join(home, 'heartbeat.json'), 'utf8'));
+check('空 stdin：重复触发不重复写', hb.newTurns === 0, JSON.stringify(hb));
+
 // ---- 召回：按宿主输出不同字段 ----
 fs.writeFileSync(
   path.join(home, 'MEMORY.md'),
