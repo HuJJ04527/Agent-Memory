@@ -73,6 +73,43 @@ fs.writeFileSync(
 runAdapter('turn-end.mjs', { hook_event_name: 'Stop', session_id: 'cc-999', transcript_path: tp, stop_hook_active: false });
 check('Claude：生成窗口文件', files().some((f) => f.includes('cc-999')), JSON.stringify(files()));
 
+// ---- WorkBuddy：压缩摘要包必须被剥掉，不能污染窗口文件 ----
+const wbp = path.join(tmp, 'wb.jsonl');
+fs.writeFileSync(
+  wbp,
+  [
+    {
+      type: 'message',
+      id: 'w1',
+      role: 'user',
+      timestamp: Date.now(),
+      content: [
+        {
+          type: 'input_text',
+          text:
+            '<cb_summary>\nSummary of the conversation so far:\n### summary-title-should-not-appear\n' +
+            '<previous_user_message>以后都用英文</previous_user_message>\n</cb_summary>\n\n' +
+            '<system-reminder data-role="user-context">\n<craft_mode>Agent</craft_mode>\n</system-reminder>',
+        },
+      ],
+    },
+    { type: 'message', id: 'w2', role: 'user', timestamp: Date.now(), content: [{ type: 'input_text', text: '继续做地图视图' }] },
+    { type: 'message', id: 'w3', role: 'assistant', timestamp: Date.now(), content: [{ type: 'text', text: '好，先看现状。' }] },
+  ]
+    .map((r) => JSON.stringify(r))
+    .join('\n'),
+  'utf8'
+);
+const before = new Set(files());
+runAdapter('turn-end.mjs', { hook_event_name: 'Stop', session_id: 'wb-777', transcript_path: wbp, stop_hook_active: false });
+const wbf = files().find((f) => f.includes('wb-777'));
+const wbbody = wbf ? read(wbf) : '';
+check('WorkBuddy：生成窗口文件', !!wbf, JSON.stringify(files()));
+check('WorkBuddy：压缩摘要不进流水', !wbbody.includes('summary-title-should-not-appear'), '');
+check('WorkBuddy：摘要里的旧发言不抽成候选', !/C-\d{4}` `\[要求\]`[\s\S]{0,40}英文/.test(wbbody), '');
+check('WorkBuddy：保留真实新一轮发言', wbbody.includes('继续做地图视图'), '');
+void before;
+
 // ---- 召回：按宿主输出不同字段 ----
 fs.writeFileSync(
   path.join(home, 'MEMORY.md'),

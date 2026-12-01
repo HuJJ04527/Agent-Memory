@@ -106,9 +106,12 @@ export function appendTurns(content, turns) {
   if (!turns.length) return content;
   const clip = (text, role) => {
     const cap = role === 'assistant' ? 1500 : 4000;
-    return text.length > cap
-      ? `${text.slice(0, cap)}\n\n…（原文 ${text.length} 字，已截断；完整内容见会话记录）`
-      : text;
+    if (text.length <= cap) return text;
+    let cut = text.slice(0, cap);
+    // 尽量落在行边界，避免把 ** 或表格切成半个标记
+    const nl = cut.lastIndexOf('\n');
+    if (nl > cap * 0.5) cut = cut.slice(0, nl);
+    return `${cut}\n\n…（原文 ${text.length} 字，已截断；完整内容见会话记录）`;
   };
   const lines = [];
   for (const t of turns) {

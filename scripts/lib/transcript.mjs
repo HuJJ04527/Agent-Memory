@@ -6,7 +6,16 @@ const TEXT_BLOCK_TYPES = new Set(['input_text', 'text', 'output_text']);
 export function cleanText(raw) {
   if (!raw) return '';
   let t = String(raw);
-  t = t.replace(/<system-reminder[\s\S]*?<\/system-reminder>/gi, ' ');
+  // 压缩摘要包（上下文超限时宿主注入的历史汇总）：不是用户说的话，整段丢弃。
+  // 只处理「以它开头」的未闭合摘要，避免正文里正常提到这个标签时误吞后文。
+  t = t.replace(/<cb_summary[^>]*>[\s\S]*?<\/cb_summary>/gi, ' ');
+  if (/^\s*<cb_summary[^>]*>/i.test(t)) t = t.replace(/<cb_summary[^>]*>[\s\S]*$/i, ' ');
+  // summary 内层嵌套了 system-reminder，非贪婪匹配一次剥不干净，循环到稳定
+  let prev;
+  do {
+    prev = t;
+    t = t.replace(/<system-reminder[\s\S]*?<\/system-reminder>/gi, ' ');
+  } while (t !== prev);
   t = t.replace(/<identity_context[\s\S]*?<\/identity_context>/gi, ' ');
   t = t.replace(/<\/?user_query[^>]*>/gi, ' ');
   t = t.replace(/<\/?message_quote[^>]*>/gi, ' ');
@@ -112,7 +121,7 @@ export function extractCandidates(messages, maxPerMessage = 2) {
     const body = m.text.replace(/```[\s\S]*?```/g, ' ');
     const sentences = body
       .split(/(?<=[。！？!?\n])/)
-      .map((s) => s.trim())
+      .map((s) => s.replace(/\s+/g, ' ').trim())
       .filter((s) => s.length >= 6 && s.length <= 300);
     let hit = 0;
     for (const s of sentences) {
